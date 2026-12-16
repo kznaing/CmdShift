@@ -1,5 +1,4 @@
 import ApplicationServices
-import Carbon
 import Cocoa
 import Foundation
 
@@ -21,8 +20,6 @@ public final class KeyEventService {
     }
 
     public private(set) var isTapActive: Bool = false
-    private var previousInputSourceID: String?
-    private var currentInputSourceID: String?
     public var onStatusChanged: (() -> Void)?
     public var onTriggered: (() -> Void)?
 
@@ -149,11 +146,6 @@ public final class KeyEventService {
     }
 
     public func simulateControlSpace() {
-        if switchInputSourceViaTIS() {
-            onTriggered?()
-            return
-        }
-
         guard let source = CGEventSource(stateID: .hidSystemState) else { return }
 
         guard
@@ -175,57 +167,8 @@ public final class KeyEventService {
             event.post(tap: .cghidEventTap)
         }
 
-        Self.log("Posted synthetic Control+Space CGEvent fallback")
+        Self.log("Posted synthetic Control+Space CGEvent")
         onTriggered?()
-    }
-
-    private func switchInputSourceViaTIS() -> Bool {
-        let filter = [
-            kTISPropertyInputSourceCategory: kTISCategoryKeyboardInputSource as Any,
-            kTISPropertyInputSourceIsSelectCapable: true
-        ] as CFDictionary
-
-        guard let list = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource],
-              list.count >= 2,
-              let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
-        else {
-            Self.log("TISCreateInputSourceList returned <2 sources")
-            return false
-        }
-
-        let currentID = inputSourceID(current)
-        if let currentID, currentID != currentInputSourceID {
-            previousInputSourceID = currentInputSourceID
-            currentInputSourceID = currentID
-        }
-
-        let target: TISInputSource
-        if let prevID = previousInputSourceID,
-           prevID != currentID,
-           let prevSource = list.first(where: { inputSourceID($0) == prevID }) {
-            target = prevSource
-        } else if let currentIndex = list.firstIndex(where: { inputSourceID($0) == currentID }) {
-            target = list[(currentIndex + 1) % list.count]
-        } else {
-            target = list[0]
-        }
-
-        let status = TISSelectInputSource(target)
-        let targetID = inputSourceID(target) ?? "unknown"
-        Self.log("TISSelectInputSource(\(targetID)) status=\(status) (from \(currentID ?? "unknown"))")
-        if status == noErr {
-            previousInputSourceID = currentID
-            currentInputSourceID = targetID
-            return true
-        }
-        return false
-    }
-
-    private func inputSourceID(_ source: TISInputSource) -> String? {
-        guard let rawPtr = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else {
-            return nil
-        }
-        return Unmanaged<CFString>.fromOpaque(rawPtr).takeUnretainedValue() as String
     }
 
     private func handleEvent(
